@@ -32,12 +32,12 @@
  *     already known.
  *  (Catch -- this can introduce diamonds)
  *
- * - can fold the increment from the rounder into the circuitry / 
+ * - can fold the increment from the rounder into the circuitry /
  *   last round of accumulation.
  *   In fact, can take this further.  a + b + 1 takes the same
  *   circuitry as a + b.  a * b + 1 shares most of the circuit with
  *   a * b and neither of them require a sign extension.  Extending
- *   this to a + b + k and a * b + k for positional rounding is an 
+ *   this to a + b + k and a * b + k for positional rounding is an
  *   open question.
  *
  * - add a 'non-deterministic rounding' mode for underapproximation.
@@ -61,7 +61,7 @@
  *      don't need to think about positional rounding for the
  *      subnormals.
  *     No need to check for underflow to zero for similar reasons.
- *     The rounder for the near path can be even more specialised as 
+ *     The rounder for the near path can be even more specialised as
  *      the sticky bit is always 0 and it can't overflow.
  *     Can only overflow if it is an effective add.
  *
@@ -101,16 +101,16 @@ namespace symfpu {
     typedef typename t::ubv ubv;
 
     /*** Underflow and overflow ***/
-    
+
     // On overflow either return inf or max
-    prop returnInf(roundingMode == t::RNE() || 
+    prop returnInf(roundingMode == t::RNE() ||
 		   roundingMode == t::RNA() ||
 		   (roundingMode == t::RTP() && !roundedResult.getSign()) ||
 		   (roundingMode == t::RTN() &&  roundedResult.getSign()));
     probabilityAnnotation<t>(returnInf, LIKELY);  // Inf is more likely than max in most application scenarios
-    
+
     // On underflow either return 0 or minimum subnormal
-    prop returnZero(roundingMode == t::RNE() || 
+    prop returnZero(roundingMode == t::RNE() ||
 		    roundingMode == t::RNA() ||
 		    roundingMode == t::RTZ() ||
 		    (roundingMode == t::RTP() &&  roundedResult.getSign()) ||
@@ -118,14 +118,14 @@ namespace symfpu {
     probabilityAnnotation<t>(returnZero, LIKELY);   // 0 is more likely than min in most application scenarios
 
 
-    
+
     /*** Reconstruct ***/
     unpackedFloat<t> inf(unpackedFloat<t>::makeInf(format, roundedResult.getSign()));
     unpackedFloat<t> max(roundedResult.getSign(), unpackedFloat<t>::maxNormalExponent(format), ubv::allOnes(unpackedFloat<t>::significandWidth(format)));
     unpackedFloat<t> min(roundedResult.getSign(), unpackedFloat<t>::minSubnormalExponent(format), unpackedFloat<t>::leadingOne(unpackedFloat<t>::significandWidth(format)));
     unpackedFloat<t> zero(unpackedFloat<t>::makeZero(format, roundedResult.getSign()));
-    
-    unpackedFloat<t> result(ITE(isZero, 
+
+    unpackedFloat<t> result(ITE(isZero,
 				zero,
 				ITE(underflow,
 				    ITE(returnZero, zero, min),
@@ -135,7 +135,7 @@ namespace symfpu {
     return result;
   }
 
-  
+
   // Decide whether to round up or not
   template <class t>
     typename t::prop roundingDecision (const typename t::rm &roundingMode,
@@ -163,10 +163,10 @@ namespace symfpu {
   struct significandRounderResult{
     typename t::ubv significand;
     typename t::prop incrementExponent;
-      
+
     significandRounderResult(const typename t::ubv &sig, const typename t::prop &inc) :
       significand(sig), incrementExponent(inc) {}
-      
+
     significandRounderResult(const significandRounderResult &old) :
       significand(old.significand), incrementExponent(old.incrementExponent) {}
   };
@@ -192,7 +192,7 @@ namespace symfpu {
 
     prop significandEven(extractedSignificand.extract(0,0).isAllZeros());
 
-    
+
     // Normal guard and sticky bits
     bwt guardBitPosition(sigWidth - (targetWidth + 1));
     prop guardBit(significand.extract(guardBitPosition, guardBitPosition).isAllOnes());
@@ -207,8 +207,13 @@ namespace symfpu {
     ubv roundedSignificand(conditionalIncrement<t>(roundUp, extractedSignificand));
 
     ubv overflowBit(roundedSignificand.extract(targetWidth, targetWidth) & ubv(roundUp));
-    ubv carryUpMask((overflowBit | ubv(knownLeadingOne)).append(ubv::zero(targetWidth - 1)));   // Cheaper than conditional shift
-    
+    // Cheaper than conditional shift
+    ubv carryUpMask(overflowBit | ubv(knownLeadingOne));
+    if (targetWidth > 1)
+    {
+      carryUpMask = carryUpMask.append(ubv::zero(targetWidth - 1));
+    }
+
     // Build result
     significandRounderResult<t> result(roundedSignificand.extract(targetWidth-1,0) | carryUpMask,
 				    overflowBit.isAllOnes());
@@ -216,7 +221,7 @@ namespace symfpu {
     return result;
   }
 
-  
+
   // Handles rounding the significand to a fixed width
   // If knownRoundDown is true should simplify to just mask
   // Not quite the same as either rounder so can't quite be refactored
@@ -232,13 +237,13 @@ namespace symfpu {
     typedef typename t::ubv ubv;
 
     bwt sigWidth(significand.getWidth());
-    
+
     // Set up significand
     // Round-up-from-sticky bit and overflow bit at MSB, (fall-back) guard and sticky bits at LSB
     ubv expandedSignificand(significand.extend(2).append(ubv::zero(2)));
     bwt exsigWidth(expandedSignificand.getWidth());
 
-    
+
     // Identify the increment, guard and sticky bits
     ubv incrementLocation(ubv(exsigWidth, (0x1U << 2U)) << roundPosition.matchWidth(expandedSignificand));
     ubv guardLocation(incrementLocation >> ubv::one(exsigWidth));
@@ -256,7 +261,7 @@ namespace symfpu {
     ubv roundedSignificand(expandedSignificand + ITE(roundUp,
 						     incrementLocation,
 						     ubv::zero(exsigWidth)));
-    
+
     // Mask out rounded bits and extract
     ubv maskedRoundedSignificand(roundedSignificand & (~(stickyLocations << ubv::one(exsigWidth)))); // LSB is wrong but gets cut
 
@@ -264,7 +269,7 @@ namespace symfpu {
     ubv overflowBit(roundedSignificand.extract(exsigWidth - 2, exsigWidth - 2));
     ubv maskTrigger((roundUpFromSticky | overflowBit) & ubv(roundUp));
     ubv carryUpMask((maskTrigger | ubv(knownLeadingOne)).append(ubv::zero(sigWidth - 1)));   // Cheaper than conditional shift
-    
+
     // Build result
     significandRounderResult<t> result(maskedRoundedSignificand.extract(sigWidth + 1, 2) | carryUpMask,
 				       maskTrigger.isAllOnes());
@@ -272,8 +277,8 @@ namespace symfpu {
     return result;
   }
 
-  
-  
+
+
   // Allows various of the key branches in the rounder to be fixed / removed
   // using information that is known from the operation in which the rounder
   // is used. Setting these to false gives the usual rounder.
@@ -287,14 +292,14 @@ namespace symfpu {
     prop subnormalExact;        // If the value is subnormal then it is exact
     prop noSignificandOverflow; // Incrementing the significand will not cause overflow
     //prop stickyIsZero;        // Can be fixed in the number directly
-    
+
     customRounderInfo (const prop &noO, const prop &noU,
 		       const prop &e, const prop &sE,
 		       const prop &nSO) :
       noOverflow(noO), noUnderflow(noU), exact(e),
       subnormalExact(sE), noSignificandOverflow(nSO) {}
   };
-  
+
 template <class t>
   unpackedFloat<t> customRounder (const typename t::fpt &format,
 				  const typename t::rm &roundingMode,
@@ -330,7 +335,7 @@ template <class t>
   PRECONDITION(expWidth >= targetExponentWidth);
 
   // Also, do not round special values.
-  // Note that this relies on these having default values and 
+  // Note that this relies on these having default values and
   // the code that calls the rounder constructing uf from parts.
   //PRECONDITION(!uf.getNaN());
   //PRECONDITION(!uf.getInf());
@@ -354,7 +359,7 @@ template <class t>
   prop potentialLateUnderflow(exp == unpackedFloat<t>::minSubnormalExponent(format).extend(exponentExtension).decrement());
   probabilityAnnotation<t>(potentialLateOverflow, VERYUNLIKELY);
   probabilityAnnotation<t>(potentialLateUnderflow, VERYUNLIKELY);
-  
+
 
 
   /*** Normal or subnormal rounding? ***/
@@ -362,7 +367,7 @@ template <class t>
   probabilityAnnotation<t>(normalRoundingRange, LIKELY);
   prop normalRounding(normalRoundingRange || known.subnormalExact);
 
-  
+
 
   /*** Round to correct significand. ***/
   ubv extractedSignificand(sig.extract(sigWidth - 1, sigWidth - targetSignificandWidth).extend(1)); // extended to catch the overflow
@@ -372,7 +377,7 @@ template <class t>
   prop guardBit(sig.extract(guardBitPosition, guardBitPosition).isAllOnes());
 
   prop stickyBit(!sig.extract(guardBitPosition - 1,0).isAllZeros());
-  
+
 
   // For subnormals, locating the guard and stick bits is a bit more involved
   //sbv subnormalAmount(uf.getSubnormalAmount(format)); // Catch is, uf isn't in the given format, so this doesn't work
@@ -398,20 +403,20 @@ template <class t>
   ubv subnormalMaskedSignificand(extractedSignificand & (~subnormalMask));
   ubv subnormalMaskRemoved(extractedSignificand & subnormalMask);
   // Optimisation : remove the masking with a single orderEncodeBitwise style construct
-  
+
   prop subnormalGuardBit(!(subnormalMaskRemoved & (~subnormalStickyMask)).isAllZeros());
-  prop subnormalStickyBit(guardBit || stickyBit || 
+  prop subnormalStickyBit(guardBit || stickyBit ||
 			  !((subnormalMaskRemoved & subnormalStickyMask).isAllZeros()));
 
 
   ubv subnormalIncrementAmount((subnormalMask.modularLeftShift(ubv::one(targetSignificandWidth + 1))) & ~subnormalMask); // The only case when this looses info is earlyUnderflow
   INVARIANT(IMPLIES(subnormalIncrementAmount.isAllZeros(), earlyUnderflow || normalRounding));
-  
+
 
   // Have to choose the right one dependent on rounding mode
   prop choosenGuardBit(ITE(normalRounding, guardBit, subnormalGuardBit));
   prop choosenStickyBit(ITE(normalRounding, stickyBit, subnormalStickyBit));
-  
+
   prop significandEven(ITE(normalRounding,
 			   extractedSignificand.extract(0,0).isAllZeros(),
 			   ((extractedSignificand & subnormalIncrementAmount).isAllZeros())));
@@ -425,13 +430,13 @@ template <class t>
   // Not actually true, consider minSubnormalExponent - 1 : not an early underfow and empty significand
   //INVARIANT(!(subnormalMaskedSignificand & leadingOne).isAllZeros() ||
   //          earlyUnderflow); // This one really matters, it means only the early underflow path is wrong
-  
+
 
   // Convert the round up flag to a mask
   ubv normalRoundUpAmount(ubv(roundUp).matchWidth(extractedSignificand));
   ubv subnormalRoundUpMask(ubv(roundUp).append(ubv::zero(targetSignificandWidth)).signExtendRightShift(ubv(targetSignificandWidth + 1, targetSignificandWidth)));
   ubv subnormalRoundUpAmount(subnormalRoundUpMask & subnormalIncrementAmount);
-  
+
   ubv rawRoundedSignificand((ITE(normalRounding,
 				 extractedSignificand,
 				 subnormalMaskedSignificand)
@@ -439,16 +444,16 @@ template <class t>
 			     ITE(normalRounding,
 				 normalRoundUpAmount,
 				 subnormalRoundUpAmount)));
-  
+
   // We might have lost the leading one, if so, re-add and note that we need to increment the significand
   prop significandOverflow(rawRoundedSignificand.extract(targetSignificandWidth, targetSignificandWidth).isAllOnes());
   INVARIANT(IMPLIES(significandOverflow, roundUp));
-  
+
   ubv extractedRoundedSignificand(rawRoundedSignificand.extract(targetSignificandWidth - 1, 0));
   ubv roundedSignificand(extractedRoundedSignificand | leadingOne);
   INVARIANT(IMPLIES(significandOverflow, extractedRoundedSignificand.isAllZeros()));
 
-  
+
 
 
   /*** Round to correct exponent. ***/
@@ -460,22 +465,22 @@ template <class t>
   probabilityAnnotation<t>(incrementExponentNeeded, VERYUNLIKELY);
   prop incrementExponent(!known.noSignificandOverflow && incrementExponentNeeded);
   INVARIANT(IMPLIES(known.noSignificandOverflow, !incrementExponentNeeded));
-  
+
   sbv correctedExponent(conditionalIncrement<t>(incrementExponent, extendedExponent));
 
   // Track overflows and underflows
   sbv maxNormal(unpackedFloat<t>::maxNormalExponent(format).matchWidth(correctedExponent));
   sbv minSubnormal(unpackedFloat<t>::minSubnormalExponent(format).matchWidth(correctedExponent));
-  
+
   sbv correctedExponentInRange(collar<t>(correctedExponent, minSubnormal, maxNormal));
 
-  
+
   // This can over and underflow but these values will not be used
   bwt currentExponentWidth(correctedExponentInRange.getWidth());
   sbv roundedExponent(correctedExponentInRange.contract(currentExponentWidth - targetExponentWidth));
 
 
-  
+
   /*** Finish ***/
 
   prop computedOverflow(potentialLateOverflow && incrementExponentNeeded);
@@ -488,15 +493,15 @@ template <class t>
   probabilityAnnotation<t>(lateOverflow, VERYUNLIKELY);
   probabilityAnnotation<t>(lateUnderflow, VERYUNLIKELY);
 
-  
+
   // So that ITE abstraction works...
   prop overflow(!known.noOverflow && ITE(lateOverflow, prop(true), earlyOverflow));
   prop underflow(!known.noUnderflow && ITE(lateUnderflow, prop(true), earlyUnderflow));
-  
+
   unpackedFloat<t> roundedResult(uf.getSign(), roundedExponent, roundedSignificand);
   unpackedFloat<t> result(rounderSpecialCases<t>(format, roundingMode, roundedResult,
 						 overflow, underflow, uf.getZero()));
-					      
+
   POSTCONDITION(result.valid(format));
 
   return result;
@@ -537,7 +542,7 @@ unpackedFloat<t> originalRounder (const typename t::fpt &format,
   PRECONDITION(expWidth >= targetExponentWidth);
 
   // Also, do not round special values.
-  // Note that this relies on these having default values and 
+  // Note that this relies on these having default values and
   // the code that calls the rounder constructing uf from parts.
   PRECONDITION(!uf.getNaN());
   PRECONDITION(!uf.getInf());
@@ -559,7 +564,7 @@ unpackedFloat<t> originalRounder (const typename t::fpt &format,
   /*** Normal or subnormal rounding? ***/
   prop normalRounding(exp >= unpackedFloat<t>::minNormalExponent(format).extend(exponentExtension));
   probabilityAnnotation<t>(normalRounding, LIKELY);
-  
+
 
   /*** Round to correct significand. ***/
   ubv extractedSignificand(sig.extract(sigWidth - 1, sigWidth - targetSignificandWidth));
@@ -568,7 +573,7 @@ unpackedFloat<t> originalRounder (const typename t::fpt &format,
   prop guardBit(sig.extract(guardBitPosition, guardBitPosition).isAllOnes());
 
   prop stickyBit(!sig.extract(guardBitPosition - 1,0).isAllZeros());
-  
+
 
   // For subnormals, locating the guard and stick bits is a bit more involved
   sbv subnormalAmount(unpackedFloat<t>::maxSubnormalExponent(format).extend(exponentExtension) - exp);
@@ -586,7 +591,7 @@ unpackedFloat<t> originalRounder (const typename t::fpt &format,
 
 
   prop subnormalGuardBit(!(extractedSignificand & guardLocation).isAllZeros());
-  prop subnormalStickyBit(guardBit || stickyBit || 
+  prop subnormalStickyBit(guardBit || stickyBit ||
 			  !((extractedSignificand & stickyMask).isAllZeros()));
 
 
@@ -612,19 +617,19 @@ unpackedFloat<t> originalRounder (const typename t::fpt &format,
   ubv subnomalCorrectedIncrementedSignificand(ITE(!subnormalIncrementedSignificandOverflow,
 						  subnormalIncrementedSignificand,
 						  unpackedFloat<t>::leadingOne(unpackedFloat<t>::significandWidth(format))));
- 
+
 
 
   // Have to choose the right one dependent on rounding mode
   prop choosenGuardBit(ITE(normalRounding, guardBit, subnormalGuardBit));
   prop choosenStickyBit(ITE(normalRounding, stickyBit, subnormalStickyBit));
-  
+
   prop significandEven(ITE(normalRounding,
 			   extractedSignificand.extract(0,0).isAllZeros(),
 			   ((extractedSignificand & incrementAmount).isAllZeros())));
   prop roundUp(roundingDecision<t>(roundingMode, uf.getSign(), significandEven,
 				   choosenGuardBit, choosenStickyBit, prop(false)));
-  
+
   ubv roundedSignificand(ITE(normalRounding,
 			     ITE((!roundUp), extractedSignificand, correctedIncrementedSignificand),
 			     ITE((!roundUp), maskedSignificand, subnomalCorrectedIncrementedSignificand)));
@@ -641,7 +646,7 @@ unpackedFloat<t> originalRounder (const typename t::fpt &format,
 			     subnormalIncrementedSignificandOverflow)
 			 && roundUp);
   probabilityAnnotation<t>(incrementExponent, VERYUNLIKELY);
-  
+
   sbv correctedExponent(conditionalIncrement<t>(incrementExponent, extendedExponent));
 
   // This can over and underflow but these values will not be used
